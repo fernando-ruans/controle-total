@@ -14,6 +14,21 @@ import {
   type KiloToolDefinition,
 } from './kilo'
 import { executeTool, type ToolContext, type ToolName } from './aiTools'
+import {
+  appendMessage,
+  AttachmentError,
+  createConversation,
+  deleteConversation,
+  deriveConversationTitle,
+  ensureAssistantSchema,
+  getConversation,
+  listConversations,
+  loadRecentMessages,
+  renameConversation,
+  sanitizeAttachments,
+  touchConversation,
+  type StoredAttachment,
+} from './assistantStore'
 
 const MAX_TOOL_ROUNDS = 6
 
@@ -30,7 +45,7 @@ interface ToolCall {
 }
 
 type HistoryItem =
-  | { role: 'user'; text: string }
+  | { role: 'user'; text: string; attachments?: StoredAttachment[] }
   | { role: 'assistant'; text: string; toolCalls?: ToolCall[]; geminiParts?: unknown[]; kiloReasoning?: unknown }
   | { role: 'tool'; toolCallId: string; name: string; result: string }
 
@@ -202,11 +217,55 @@ function buildSystemPrompt(context: string): string {
   ].join('\n')
 }
 
+function attachmentNotes(attachments: StoredAttachment[] | undefined, includeData: boolean): string {
+  if (!attachments || !attachments.length) return ''
+  const lines: string[] = []
+  for (const item of attachments) {
+    if (item.kind === 'text' && includeData && item.text) {
+      const limit = 20000
+      lines.push('[Documento anexado: ' + item.name + ']\n' + item.text.slice(0, limit) + (item.text.length > limit ? '\n[documento truncado]' : ''))
+    } else if (item.kind === 'image') {
+      if (!includeData) lines.push('[Imagem anexada anteriormente: ' + item.name + ']')
+    } else if (item.kind === 'pdf') {
+      lines.push('[PDF anexado: ' + item.name + ']')
+    } else {
+      lines.push('[Documento anexado: ' + item.name + ']')
+    }
+  }
+  return lines.filter(Boolean).join('\n\n')
+}
+
+function lastUserIndex(history: HistoryItem[]): number {
+  for (let index = history.length - 1; index >= 0; index -= 1) {
+    if (history[index].role === 'user') return index
+  }
+  return -1
+}
+
 function toKiloMessages(history: HistoryItem[]): KiloChatMessage[] {
   const out: KiloChatMessage[] = []
-  for (const item of history) {
+  const lastUser = lastUserIndex(history)
+  history.forEach((item, itemIndex) => {
     if (item.role === 'user') {
-      out.push({ role: 'user', content: item.text })
+      const latest = itemIndex === lastUser
+      const attachments = item.attachments ?? []
+      const images = latest ? attachments.filter((a) => a.kind === 'image' && a.dataBase64) : []
+      const pdfs = latest ? attachments.filter((a) => a.kind === 'pdf') : []
+      let text = item.text
+      const notes = attachmentNotes(attachments, latest)
+      if (notes) text = text ? text + '\n\n' + notes : notes
+      if (pdfs.length) {
+        text += '\n\n[Observação: há PDF(s) anexado(s) nesta mensagem; se não conseguir ler o conteúdo, avise o usuário.]'
+      }
+      if (images.length) {
+        const parts: unknown[] = [{ type: 'text', text: text || 'Analise a imagem anexada.' }]
+        for (const image of images) {
+          parts.push({ type: 'image_url', image_url: { url: 'data:' + image.mimeType + ';base64,' + image.dataBase64 } })
+        }
+        out.push({ role: 'user', content: parts as KiloChatMessage['content'] })
+      } else {
+        out.push({ role: 'user', content: text })
+      }
     } else if (item.role === 'assistant') {
       const msg: KiloChatMessage = { role: 'assistant', content: item.text || null }
       if (item.toolCalls && item.toolCalls.length) {
@@ -221,16 +280,36 @@ function toKiloMessages(history: HistoryItem[]): KiloChatMessage[] {
     } else {
       out.push({ role: 'tool', tool_call_id: item.toolCallId, content: item.result })
     }
-  }
+  })
   return out
 }
 
 function toGeminiContents(history: HistoryItem[]): unknown[] {
   const contents: unknown[] = []
+  const lastUser = lastUserIndex(history)
   let lastAssistantWasGemini = false
-  for (const item of history) {
+  history.forEach((item, itemIndex) => {
     if (item.role === 'user') {
-      contents.push({ role: 'user', parts: [{ text: item.text }] })
+      const latest = itemIndex === lastUser
+      const attachments = item.attachments ?? []
+      const parts: unknown[] = []
+      let text = item.text
+      const notes = attachmentNotes(attachments, latest)
+      if (notes) text = text ? text + '\n\n' + notes : notes
+      if (text) parts.push({ text })
+      if (latest) {
+        for (const image of attachments) {
+          if (image.kind === 'image' && image.dataBase64) {
+            parts.push({ inlineData: { mimeType: image.mimeType, data: image.dataBase64 } })
+          }
+        }
+        for (const pdf of attachments) {
+          if (pdf.kind === 'pdf' && pdf.dataBase64) {
+            parts.push({ inlineData: { mimeType: 'application/pdf', data: pdf.dataBase64 } })
+          }
+        }
+      }
+      contents.push({ role: 'user', parts: parts.length ? parts : [{ text: '' }] })
       lastAssistantWasGemini = false
     } else if (item.role === 'assistant') {
       if (item.geminiParts && item.geminiParts.length) {
@@ -255,7 +334,7 @@ function toGeminiContents(history: HistoryItem[]): unknown[] {
         contents.push({ role: 'user', parts: [{ text: 'Resultado da ferramenta ' + item.name + ': ' + item.result }] })
       }
     }
-  }
+  })
   return contents
 }
 
@@ -301,16 +380,61 @@ async function geminiStep(key: string, system: string, history: HistoryItem[], r
   return { kind: 'tools', text, calls, provider: 'gemini', model, geminiParts: parts }
 }
 
-const chatInput = z.object({
-  messages: z.array(z.object({
-    role: z.enum(['user', 'assistant']),
-    text: z.string().trim().min(1).max(4000),
-  })).min(1).max(20),
+const attachmentSchema = z.object({
+  name: z.string().trim().min(1).max(160),
+  mimeType: z.string().trim().min(1).max(100),
+  dataBase64: z.string().max(10_000_000).optional(),
+  text: z.string().max(80_000).optional(),
+  thumbnail: z.string().max(500_000).optional(),
+  sizeBytes: z.number().int().nonnegative().optional(),
 })
+
+const chatInput = z.object({
+  conversationId: z.string().uuid().nullable().optional(),
+  retry: z.boolean().optional(),
+  message: z.object({
+    text: z.string().trim().max(4000).default(''),
+    attachments: z.array(attachmentSchema).max(3).optional(),
+  }).optional(),
+})
+
+const renameInput = z.object({ title: z.string().trim().min(1).max(90) })
 
 export const assistantRoutes = new Hono<ApiEnv>()
 
 assistantRoutes.use('*', requireAuth)
+
+assistantRoutes.get('/conversations', async (c) => {
+  const db = createDb(c.env)
+  await ensureAssistantSchema(db)
+  return c.json({ conversations: await listConversations(db, c.get('uid')) })
+})
+
+assistantRoutes.get('/conversations/:id', async (c) => {
+  const db = createDb(c.env)
+  await ensureAssistantSchema(db)
+  const conversation = await getConversation(db, c.get('uid'), c.req.param('id'))
+  if (!conversation) return c.json({ error: { code: 'not_found', message: 'Conversa não encontrada.' } }, 404)
+  return c.json(conversation)
+})
+
+assistantRoutes.patch('/conversations/:id', async (c) => {
+  const db = createDb(c.env)
+  await ensureAssistantSchema(db)
+  const input = renameInput.safeParse(await c.req.json().catch(() => null))
+  if (!input.success) return c.json({ error: { code: 'validation_error', message: 'Informe um título válido.' } }, 400)
+  const updated = await renameConversation(db, c.get('uid'), c.req.param('id'), input.data.title)
+  if (!updated) return c.json({ error: { code: 'not_found', message: 'Conversa não encontrada.' } }, 404)
+  return c.json({ ok: true })
+})
+
+assistantRoutes.delete('/conversations/:id', async (c) => {
+  const db = createDb(c.env)
+  await ensureAssistantSchema(db)
+  const removed = await deleteConversation(db, c.get('uid'), c.req.param('id'))
+  if (!removed) return c.json({ error: { code: 'not_found', message: 'Conversa não encontrada.' } }, 404)
+  return c.body(null, 204)
+})
 
 assistantRoutes.post('/chat', async (c) => {
   const geminiKey = c.env.GEMINI_API_KEY
@@ -318,23 +442,70 @@ assistantRoutes.post('/chat', async (c) => {
   if (!geminiKey && !kiloKey) {
     return c.json({ error: { code: 'missing_key', message: 'O assistente ainda não está configurado neste ambiente.' } }, 503)
   }
-  const input = chatInput.safeParse(await c.req.json())
+  const input = chatInput.safeParse(await c.req.json().catch(() => null))
   if (!input.success) {
-    return c.json({ error: { code: 'validation_error', message: 'Conversa inválida.' } }, 400)
+    return c.json({ error: { code: 'validation_error', message: 'Mensagem inválida.' } }, 400)
   }
   const db = createDb(c.env)
+  await ensureAssistantSchema(db)
   const uid = c.get('uid')
+
+  let conversationId = input.data.conversationId ?? null
+  let title = ''
+  if (conversationId) {
+    const existing = await getConversation(db, uid, conversationId)
+    if (!existing) return c.json({ error: { code: 'not_found', message: 'Conversa não encontrada.' } }, 404)
+    title = existing.title
+  }
+
+  if (input.data.retry) {
+    if (!conversationId) return c.json({ error: { code: 'validation_error', message: 'Nada para tentar novamente.' } }, 400)
+  } else {
+    const message = input.data.message
+    if (!message || (!message.text.trim() && !(message.attachments && message.attachments.length))) {
+      return c.json({ error: { code: 'validation_error', message: 'Escreva uma mensagem ou anexe um arquivo.' } }, 400)
+    }
+    let attachments: StoredAttachment[]
+    try {
+      attachments = sanitizeAttachments(message.attachments ?? [])
+    } catch (error) {
+      const text = error instanceof AttachmentError ? error.message : 'Anexo inválido.'
+      return c.json({ error: { code: 'invalid_attachment', message: text } }, 400)
+    }
+    if (!conversationId) {
+      title = deriveConversationTitle(message.text, attachments)
+      conversationId = await createConversation(db, uid, title)
+    } else if (!title) {
+      title = deriveConversationTitle(message.text, attachments)
+    }
+    await appendMessage(db, uid, conversationId, { role: 'user', text: message.text.trim(), attachments })
+    await touchConversation(db, uid, conversationId, title || undefined)
+  }
+
+  if (!conversationId) {
+    return c.json({ error: { code: 'validation_error', message: 'Conversa inválida.' } }, 400)
+  }
+  const activeId = conversationId
+
+  const stored = await loadRecentMessages(db, uid, activeId, 30)
+  const hasUserMessage = stored.some((item) => item.role === 'user')
+  if (!hasUserMessage) {
+    return c.json({ error: { code: 'validation_error', message: 'Não há mensagem para responder.' } }, 400)
+  }
+  const history: HistoryItem[] = stored.map((item) => (
+    item.role === 'user'
+      ? { role: 'user' as const, text: item.text, attachments: item.attachments }
+      : { role: 'assistant' as const, text: item.text }
+  ))
+  const lastUser = [...stored].reverse().find((item) => item.role === 'user')
+  const hasPdf = Boolean(lastUser && lastUser.attachments.some((attachment) => attachment.kind === 'pdf'))
+
   const today = todayIso()
   const month = currentMonth()
   const ctx: ToolContext = { db, uid, today, currentMonth: month }
   const context = await buildUserContext(ctx, month)
   const system = buildSystemPrompt(context)
 
-  const history: HistoryItem[] = input.data.messages.slice(-16).map((message) => (
-    message.role === 'user'
-      ? { role: 'user' as const, text: message.text }
-      : { role: 'assistant' as const, text: message.text }
-  ))
   const actions: ActionRecord[] = []
   let reply = ''
   let usedModel = ''
@@ -345,15 +516,17 @@ assistantRoutes.post('/chat', async (c) => {
     try {
       kiloUsable = await kiloAutoFreeAvailable(kiloKey)
     } catch (error) {
-      // Se a lista de modelos falhar, ainda tentamos o Kilo; o fallback cobre o resto.
       console.warn('kilo model check failed', error instanceof Error ? error.message : error)
     }
   }
-  let provider: Provider = kiloUsable ? 'kilo' : 'gemini'
-  if (provider === 'gemini' && !geminiKey) {
+  // PDFs go straight to Gemini (Kilo free models don't read PDFs reliably); otherwise Kilo first.
+  let provider: Provider = hasPdf && geminiKey ? 'gemini' : kiloUsable ? 'kilo' : 'gemini'
+  if (provider === 'gemini' && !geminiKey) provider = 'kilo'
+  if (provider === 'kilo' && !kiloKey) {
     return c.json({ error: { code: 'missing_key', message: 'O assistente ainda não está configurado neste ambiente.' } }, 503)
   }
 
+  let failure: string | null = null
   try {
     for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
       let step: Step
@@ -397,8 +570,25 @@ assistantRoutes.post('/chat', async (c) => {
   } catch (error) {
     const message = error instanceof GeminiError || error instanceof KiloError ? error.message : 'O assistente não conseguiu responder agora.'
     console.error('assistant error', error)
-    return c.json({ reply: '', actions, model: usedModel, provider: usedProvider, error: message }, 502)
+    failure = message
   }
 
-  return c.json({ reply, actions, model: usedModel, provider: usedProvider })
+  if (failure) {
+    return c.json({ conversationId: activeId, title, error: { code: 'assistant_error', message: failure }, actions }, 502)
+  }
+
+  await appendMessage(db, uid, activeId, {
+    role: 'assistant',
+    text: reply,
+    actions,
+    provider: usedProvider || null,
+    model: usedModel || null,
+  })
+  await touchConversation(db, uid, activeId)
+
+  return c.json({
+    conversationId: activeId,
+    title,
+    reply: { text: reply, actions, provider: usedProvider, model: usedModel },
+  })
 })

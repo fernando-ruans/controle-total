@@ -249,9 +249,17 @@ export { ApiError }
 
 // ---- Assistant ----
 
-export interface AssistantMessage {
-  role: 'user' | 'assistant'
-  text: string
+export type AssistantAttachmentKind = 'image' | 'pdf' | 'text'
+
+export interface AssistantAttachment {
+  id?: string
+  name: string
+  mimeType: string
+  kind?: AssistantAttachmentKind
+  sizeBytes?: number
+  dataBase64?: string
+  text?: string
+  thumbnail?: string
 }
 
 export interface AssistantAction {
@@ -260,31 +268,89 @@ export interface AssistantAction {
   ok: boolean
 }
 
-export interface AssistantReply {
-  reply: string
-  actions: AssistantAction[]
-  model: string
-  provider?: string
-  error?: string
+export interface AssistantMessage {
+  id?: string
+  role: 'user' | 'assistant'
+  text: string
+  attachments?: AssistantAttachment[]
+  actions?: AssistantAction[]
+  provider?: string | null
+  model?: string | null
+  createdAt?: string
+  isError?: boolean
 }
 
-async function requestAssistant<T>(path: string, body: unknown): Promise<T> {
+export interface AssistantChatResponse {
+  conversationId: string
+  title: string
+  reply: {
+    text: string
+    actions: AssistantAction[]
+    provider: string | null
+    model: string | null
+  }
+}
+
+export interface AssistantConversationSummary {
+  id: string
+  title: string
+  preview: string
+  messageCount: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface AssistantConversationDetail extends AssistantConversationSummary {
+  messages: AssistantMessage[]
+}
+
+export interface AssistantErrorPayload {
+  conversationId?: string
+  title?: string
+  actions?: AssistantAction[]
+  error?: { code?: string; message?: string }
+}
+
+async function assistantRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = await firebaseAuth?.currentUser?.getIdToken()
   const response = await fetch(path, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-    body: JSON.stringify(body),
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: 'Bearer ' + token } : {}),
+      ...(init.headers ?? {}),
+    },
   })
   if (!response.ok) {
     const data = await response.json().catch(() => null)
     const message = data?.error?.message ?? (typeof data?.error === 'string' ? data.error : null) ?? 'Falha na comunicação com o assistente.'
-    throw new ApiError(message, response.status)
+    const error = new ApiError(message, response.status)
+    Object.assign(error, { payload: data })
+    throw error
   }
-  return response.json()
+  if (response.status === 204) return undefined as T
+  return response.json() as Promise<T>
 }
 
 export const assistantApi = {
-  async chat(messages: AssistantMessage[]): Promise<AssistantReply> {
-    return requestAssistant('/api/assistant/chat', { messages })
+  async chat(input: {
+    conversationId?: string | null
+    message?: { text: string; attachments?: AssistantAttachment[] }
+    retry?: boolean
+  }): Promise<AssistantChatResponse> {
+    return assistantRequest('/api/assistant/chat', { method: 'POST', body: JSON.stringify(input) })
+  },
+  async listConversations(): Promise<AssistantConversationSummary[]> {
+    const data = await assistantRequest<{ conversations: AssistantConversationSummary[] }>('/api/assistant/conversations')
+    return data.conversations
+  },
+  async getConversation(id: string): Promise<AssistantConversationDetail> {
+    return assistantRequest('/api/assistant/conversations/' + id)
+  },
+  async renameConversation(id: string, title: string): Promise<void> {
+    await assistantRequest('/api/assistant/conversations/' + id, { method: 'PATCH', body: JSON.stringify({ title }) })
+  },
+  async deleteConversation(id: string): Promise<void> {
+    await assistantRequest('/api/assistant/conversations/' + id, { method: 'DELETE' })
   },
 }
