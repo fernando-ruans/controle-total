@@ -19,6 +19,7 @@ import type {
 } from '../src/lib/types'
 import { addMonths } from '../src/lib/dates'
 import { requireAuth, type ApiEnv } from './auth'
+import { assistantRoutes } from './assistant'
 import { createDb, type Db } from './db'
 import * as schema from './schema'
 import {
@@ -395,6 +396,8 @@ async function listRules(db: Db, uid: string): Promise<RecurringRule[]> {
 export const apiRoutes = new Hono<ApiEnv>()
 
 apiRoutes.use('*', requireAuth)
+
+apiRoutes.route('/assistant', assistantRoutes)
 
 apiRoutes.get('/me', async (c) => {
   const db = createDb(c.env)

@@ -599,6 +599,225 @@ ol {
   white-space: nowrap;
 }
 
+/* Assistant */
+
+.assistant-fab {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 18px 0 14px;
+  border: 1px solid var(--primary);
+  border-radius: 22px;
+  background: var(--primary);
+  color: #fffdf7;
+  font-size: 13.5px;
+  font-weight: 650;
+  box-shadow: 0 10px 28px rgba(14, 79, 101, 0.28);
+  transition: background 120ms ease, transform 120ms ease;
+}
+
+.assistant-fab:hover {
+  background: var(--primary-hover);
+}
+
+.assistant-fab:active {
+  transform: translateY(1px);
+}
+
+.assistant-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  background: rgba(27, 36, 29, 0.32);
+}
+
+.assistant-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 71;
+  width: min(420px, 100vw);
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  border-left: 1px solid var(--rule);
+  box-shadow: var(--shadow);
+}
+
+.assistant-drawer__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px 14px;
+  border-bottom: 1px solid var(--rule-soft);
+}
+
+.assistant-drawer__header h2 {
+  font-size: 17px;
+}
+
+.assistant-drawer__header p {
+  margin-top: 2px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.assistant-drawer__close {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.assistant-drawer__close:hover {
+  background: var(--rule-soft);
+}
+
+.assistant-drawer__messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 18px 20px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.assistant-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 8px;
+  color: var(--ink);
+  font-size: 14px;
+}
+
+.assistant-empty svg {
+  color: var(--primary);
+}
+
+.assistant-empty__suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.assistant-empty__suggestions button {
+  border: 1px solid var(--rule);
+  border-radius: 18px;
+  background: var(--paper);
+  padding: 7px 13px;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+.assistant-empty__suggestions button:hover {
+  background: var(--rule-soft);
+}
+
+.assistant-message {
+  max-width: 92%;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.assistant-message--user {
+  align-self: flex-end;
+  background: var(--primary-wash);
+  border: 1px solid var(--rule-soft);
+  border-radius: 10px 10px 3px 10px;
+  padding: 9px 13px;
+}
+
+.assistant-message--assistant {
+  align-self: flex-start;
+  background: var(--paper-deep);
+  border: 1px solid var(--rule-soft);
+  border-radius: 10px 10px 10px 3px;
+  padding: 9px 13px;
+}
+
+.assistant-message__actions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+  border-top: 1px solid var(--rule-soft);
+  padding-top: 7px;
+  font-size: 12.5px;
+}
+
+.assistant-message__actions .is-ok {
+  color: var(--positive);
+}
+
+.assistant-message__actions .is-failed {
+  color: var(--negative);
+}
+
+.assistant-typing {
+  letter-spacing: 3px;
+  color: var(--muted);
+}
+
+.assistant-drawer__composer {
+  display: flex;
+  gap: 8px;
+  padding: 12px 16px 16px;
+  border-top: 1px solid var(--rule-soft);
+}
+
+.assistant-drawer__composer input {
+  flex: 1;
+  height: 44px;
+  padding: 0 13px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.assistant-drawer__composer input:focus {
+  outline: 2px solid var(--primary);
+  outline-offset: -1px;
+}
+
+@media (max-width: 640px) {
+  .assistant-fab {
+    right: 16px;
+    bottom: 88px;
+    padding: 0 14px 0 12px;
+  }
+
+  .assistant-fab__label {
+    display: none;
+  }
+
+  .assistant-fab {
+    width: 48px;
+    height: 48px;
+    justify-content: center;
+    padding: 0;
+    border-radius: 24px;
+  }
+
+  .assistant-drawer {
+    width: 100vw;
+    border-left: none;
+  }
+}
+
 .text-link:hover {
   text-decoration: underline;
   text-underline-offset: 3px;

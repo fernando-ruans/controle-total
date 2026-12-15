@@ -246,3 +246,44 @@ export const api = {
 }
 
 export { ApiError }
+
+// ---- Assistant ----
+
+export interface AssistantMessage {
+  role: 'user' | 'assistant'
+  text: string
+}
+
+export interface AssistantAction {
+  tool: string
+  summary: string
+  ok: boolean
+}
+
+export interface AssistantReply {
+  reply: string
+  actions: AssistantAction[]
+  model: string
+  error?: string
+}
+
+async function requestAssistant<T>(path: string, body: unknown): Promise<T> {
+  const token = await firebaseAuth?.currentUser?.getIdToken()
+  const response = await fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify(body),
+  })
+  if (!response.ok) {
+    const data = await response.json().catch(() => null)
+    const message = data?.error?.message ?? 'Falha na comunicação com o assistente.'
+    throw new ApiError(message, response.status)
+  }
+  return response.json()
+}
+
+export const assistantApi = {
+  async chat(messages: AssistantMessage[]): Promise<AssistantReply> {
+    return requestAssistant('/api/assistant/chat', { messages })
+  },
+}

@@ -1,2 +1,5 @@
 DATABASE_URL=postgresql://user:password@host/database?sslmode=require
 FIREBASE_PROJECT_ID=seu-projeto-firebase
+
+# Google AI Studio key (free tier) used by the built-in assistant.
+GEMINI_API_KEY=

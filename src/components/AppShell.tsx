@@ -10,6 +10,7 @@ import {
   Plus,
   ReceiptText,
   Settings2,
+  Sparkles,
   Target,
   TrendingUp,
 } from 'lucide-react'
@@ -19,6 +20,7 @@ import { api } from '../lib/api'
 import { useBootstrap } from '../lib/query'
 import { MonthNav } from './MonthNav'
 import { AppUiProvider, useAppUi } from './AppUi'
+import { AssistantChat } from './AssistantChat'
 import { Button, ErrorState, Skeleton } from './ui'
 
 const nav = [
@@ -116,6 +118,7 @@ function MobileAddButton() {
 export function AppShell({ children }: { children: ReactNode }) {
   const { month } = useMonth()
   const { data, isLoading, isError, refetch } = useBootstrap()
+  const [assistantOpen, setAssistantOpen] = useState(false)
   if (isLoading) {
     return (
       <div className="app-loading">
@@ -180,6 +183,16 @@ export function AppShell({ children }: { children: ReactNode }) {
             </NavLink>
           ))}
         </nav>
+
+        <button
+          className="assistant-fab"
+          onClick={() => setAssistantOpen(true)}
+          aria-label="Abrir assistente"
+        >
+          <Sparkles size={20} aria-hidden="true" />
+          <span className="assistant-fab__label">Assistente</span>
+        </button>
+        <AssistantChat open={assistantOpen} onClose={() => setAssistantOpen(false)} />
       </div>
     </AppUiProvider>
   )

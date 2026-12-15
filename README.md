@@ -50,6 +50,7 @@ Além do mês, o app mostra o ano inteiro, a comparação com o período anterio
 - **Investimentos:** portfólio manual com valor investido, valor atual, resultado e distribuição por classe.
 - **Panorama:** totais anuais, gráfico de 12 meses, categorias, tabela mês a mês e comparação com o ano anterior.
 - **Conta individual:** login Google, dados isolados por usuário, exportação CSV/JSON e exclusão dos dados.
+- **Assistente:** chat com IA (Gemini) que registra lançamentos, marca pagamentos, cria metas, orçamentos e parcelas, e responde perguntas com base nos seus dados. Ele descobre os modelos disponíveis da sua chave antes de responder e troca de modelo automaticamente em caso de remoção, erro ou limite de quota.
 - **Responsivo:** barra lateral no desktop e navegação inferior no celular.
 
 ## Stack
@@ -130,6 +131,14 @@ npm run build
 2. Registre um app Web e preencha as variáveis públicas `VITE_FIREBASE_*` mostradas em `.env.example`.
 3. Adicione o domínio do Worker em **Authentication → Settings → Authorized domains**.
 
+### Assistente (Gemini)
+
+O chatbot usa a API do Google AI Studio (Gemini). Crie uma chave gratuita em <https://aistudio.google.com/apikey> e configure GEMINI_API_KEY no .dev.vars (local) ou como secret do Worker (produção).
+
+A integração é resiliente a mudanças de catálogo: antes de cada conversa o Worker consulta o endpoint ListModels da sua chave, filtra os modelos de texto disponíveis, prioriza a família flash mais recente e, se um modelo falhar (removido, 404, limite de quota ou instabilidade), refaz a descoberta e tenta o próximo automaticamente. Nenhuma mudança ou expiração de modelo no lado do Google derruba o assistente.
+
+O assistente tem acesso somente ao usuário autenticado: o contexto e as ações passam pelo mesmo isolamento por UID do restante da API. Sem GEMINI_API_KEY, o botão do assistente responde que o recurso ainda não está configurado.
+
 ### Neon
 
 1. Provisione o Postgres pelo Neon (aqui foi usado o Marketplace da Vercel).
@@ -147,6 +156,7 @@ npm run db:migrate
 npx wrangler login
 npx wrangler secret put DATABASE_URL
 npx wrangler secret put FIREBASE_PROJECT_ID
+npx wrangler secret put GEMINI_API_KEY
 npm run deploy
 ```
 
