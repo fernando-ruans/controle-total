@@ -3,3 +3,6 @@ FIREBASE_PROJECT_ID=seu-projeto-firebase
 
 # Google AI Studio key (free tier) used by the built-in assistant.
 GEMINI_API_KEY=
+
+# Optional: Kilo Gateway key (primary provider, Auto Free model).
+KILO_API_KEY=

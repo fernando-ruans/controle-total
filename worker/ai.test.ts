@@ -97,4 +97,25 @@ describe('generateWithFallback', () => {
     })
     expect(result.model).toBe('gemini-flash-lite-latest')
   })
+
+  it('não entra em loop quando um modelo retorna erro 400 mencionando model', async () => {
+    let generateCalls = 0
+    vi.stubGlobal('fetch', vi.fn(async (url: string | URL) => {
+      const href = String(url)
+      if (href.includes('/models?')) {
+        return jsonResponse(200, {
+          models: [{ name: 'models/gemini-flash-latest', supportedGenerationMethods: ['generateContent'] }],
+        })
+      }
+      generateCalls += 1
+      return jsonResponse(400, { error: { message: 'Invalid model parameter in request.' } })
+    }))
+    await expect(generateWithFallback({
+      key: KEY,
+      systemInstruction: 's',
+      contents: [{ role: 'user', parts: [{ text: 'oi' }] }],
+    })).rejects.toThrow()
+    expect(generateCalls).toBe(1)
+    expect(generateCalls).toBeLessThan(5)
+  })
 })

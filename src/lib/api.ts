@@ -264,6 +264,7 @@ export interface AssistantReply {
   reply: string
   actions: AssistantAction[]
   model: string
+  provider?: string
   error?: string
 }
 
@@ -276,7 +277,7 @@ async function requestAssistant<T>(path: string, body: unknown): Promise<T> {
   })
   if (!response.ok) {
     const data = await response.json().catch(() => null)
-    const message = data?.error?.message ?? 'Falha na comunicação com o assistente.'
+    const message = data?.error?.message ?? (typeof data?.error === 'string' ? data.error : null) ?? 'Falha na comunicação com o assistente.'
     throw new ApiError(message, response.status)
   }
   return response.json()

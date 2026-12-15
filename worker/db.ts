@@ -6,6 +6,7 @@ export interface AppEnv {
   DATABASE_URL: string
   FIREBASE_PROJECT_ID: string
   GEMINI_API_KEY: string
+  KILO_API_KEY: string
   ASSETS: Fetcher
 }
 

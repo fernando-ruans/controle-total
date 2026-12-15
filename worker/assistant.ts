@@ -6,6 +6,13 @@ import { requireAuth, type ApiEnv } from './auth'
 import { createDb } from './db'
 import * as schema from './schema'
 import { generateWithFallback, GeminiError } from './ai'
+import {
+  callKilo,
+  kiloAutoFreeAvailable,
+  KiloError,
+  type KiloChatMessage,
+  type KiloToolDefinition,
+} from './kilo'
 import { executeTool, type ToolContext, type ToolName } from './aiTools'
 
 const MAX_TOOL_ROUNDS = 6
@@ -16,7 +23,38 @@ interface ActionRecord {
   ok: boolean
 }
 
-const money = (cents: number) => `R$ ${(cents / 100).toFixed(2).replace('.', ',')}`
+interface ToolCall {
+  id: string
+  name: string
+  args: Record<string, unknown>
+}
+
+type HistoryItem =
+  | { role: 'user'; text: string }
+  | { role: 'assistant'; text: string; toolCalls?: ToolCall[]; geminiParts?: unknown[]; kiloReasoning?: unknown }
+  | { role: 'tool'; toolCallId: string; name: string; result: string }
+
+type Provider = 'kilo' | 'gemini'
+
+type Step =
+  | { kind: 'text'; text: string; provider: Provider; model: string }
+  | {
+      kind: 'tools'
+      text: string
+      calls: ToolCall[]
+      provider: Provider
+      model: string
+      geminiParts?: unknown[]
+      kiloReasoning?: unknown
+    }
+
+interface ToolDefinition {
+  name: string
+  description: string
+  parameters: Record<string, unknown>
+}
+
+const money = (cents: number) => 'R$ ' + (cents / 100).toFixed(2).replace('.', ',')
 
 async function buildUserContext(ctx: ToolContext, month: string): Promise<string> {
   const { db, uid } = ctx
@@ -68,79 +106,195 @@ async function buildUserContext(ctx: ToolContext, month: string): Promise<string
   }
 
   const lines: string[] = []
-  lines.push(`- Data de hoje: ${ctx.today} · Mês corrente: ${month}`)
-  lines.push(`- Resumo do mês ${month}: receitas ${money(income)}, despesas ${money(expense)}, saldo ${money(income - expense)}, em aberto ${money(pendingExpense)} (${pendingCount} lançamentos pendentes)`)
-  lines.push(`- Categorias (nome — tipo): ${categories.map((row) => `${row.name} (${row.kind === 'income' ? 'receita' : 'despesa'})`).join(', ') || 'nenhuma'}`)
+  lines.push('- Data de hoje: ' + ctx.today + ' · Mês corrente: ' + month)
+  lines.push('- Resumo do mês ' + month + ': receitas ' + money(income) + ', despesas ' + money(expense) + ', saldo ' + money(income - expense) + ', em aberto ' + money(pendingExpense) + ' (' + pendingCount + ' lançamentos pendentes)')
+  lines.push('- Categorias (nome — tipo): ' + (categories.map((row) => row.name + ' (' + (row.kind === 'income' ? 'receita' : 'despesa') + ')').join(', ') || 'nenhuma'))
   if (transactions.length) {
-    lines.push(`- Lançamentos de ${month} (id — data — descrição — valor — status — categoria):`)
+    lines.push('- Lançamentos de ' + month + ' (id — data — descrição — valor — status — categoria):')
     for (const row of transactions) {
-      lines.push(`  · ${row.id} — ${row.date} — ${row.description} — ${money(row.amountCents)} — ${row.status === 'paid' ? 'pago' : 'em aberto'} — ${row.category ?? 'sem categoria'}`)
+      lines.push('  · ' + row.id + ' — ' + row.date + ' — ' + row.description + ' — ' + money(row.amountCents) + ' — ' + (row.status === 'paid' ? 'pago' : 'em aberto') + ' — ' + (row.category ?? 'sem categoria'))
     }
   } else {
-    lines.push(`- Nenhum lançamento em ${month}.`)
+    lines.push('- Nenhum lançamento em ' + month + '.')
   }
   if (budgets.length) {
-    lines.push(`- Orçamentos de ${month}: ${budgets.map((row) => `${row.category}: ${money(row.limitCents)}`).join('; ')}`)
+    lines.push('- Orçamentos de ' + month + ': ' + budgets.map((row) => row.category + ': ' + money(row.limitCents)).join('; '))
   }
   if (goals.length) {
-    lines.push(`- Metas (id — nome — guardado/alvo — prazo):`)
+    lines.push('- Metas (id — nome — guardado/alvo — prazo):')
     for (const row of goals) {
-      lines.push(`  · ${row.id} — ${row.name} — ${money(savedMap.get(row.id) ?? 0)}/${money(row.targetCents)} — ${row.targetDate ?? 'sem prazo'} — ${row.status}`)
+      lines.push('  · ' + row.id + ' — ' + row.name + ' — ' + money(savedMap.get(row.id) ?? 0) + '/' + money(row.targetCents) + ' — ' + (row.targetDate ?? 'sem prazo') + ' — ' + row.status)
     }
   }
   if (investments.length) {
-    lines.push(`- Investimentos (id — nome — classe — investido — atual):`)
+    lines.push('- Investimentos (id — nome — classe — investido — atual):')
     for (const row of investments) {
-      lines.push(`  · ${row.id} — ${row.name} — ${row.assetClass} — ${money(row.investedCents)} — ${money(row.currentValueCents)}`)
+      lines.push('  · ' + row.id + ' — ' + row.name + ' — ' + row.assetClass + ' — ' + money(row.investedCents) + ' — ' + money(row.currentValueCents))
     }
   }
   if (rules.length) {
-    lines.push(`- Contas fixas ativas: ${rules.map((row) => `${row.description} (${money(row.amountCents)}, dia ${row.dayOfMonth})`).join('; ')}`)
+    lines.push('- Contas fixas ativas: ' + rules.map((row) => row.description + ' (' + money(row.amountCents) + ', dia ' + row.dayOfMonth + ')').join('; '))
   }
   return lines.join('\n')
 }
 
-const toolDeclarations = {
-  functionDeclarations: [
-    { name: 'create_transaction', description: 'Cria um lançamento de receita ou despesa.', parameters: { type: 'object', properties: { type: { type: 'string', enum: ['income', 'expense'] }, description: { type: 'string' }, amount_cents: { type: 'integer' }, date: { type: 'string' }, category_name: { type: 'string' }, status: { type: 'string', enum: ['paid', 'pending'] }, account: { type: 'string' }, notes: { type: 'string' } }, required: ['type', 'description', 'amount_cents'] } },
-    { name: 'update_transaction', description: 'Atualiza um lançamento existente pelo id.', parameters: { type: 'object', properties: { transaction_id: { type: 'string' }, description: { type: 'string' }, amount_cents: { type: 'integer' }, date: { type: 'string' }, status: { type: 'string', enum: ['paid', 'pending'] }, type: { type: 'string', enum: ['income', 'expense'] }, category_name: { type: 'string' }, notes: { type: 'string' } }, required: ['transaction_id'] } },
-    { name: 'delete_transaction', description: 'Exclui um lançamento pelo id.', parameters: { type: 'object', properties: { transaction_id: { type: 'string' } }, required: ['transaction_id'] } },
-    { name: 'list_transactions', description: 'Lista lançamentos de um mês, com filtros opcionais e ids.', parameters: { type: 'object', properties: { month: { type: 'string' }, type: { type: 'string', enum: ['income', 'expense'] }, status: { type: 'string', enum: ['paid', 'pending'] }, search: { type: 'string' } } } },
-    { name: 'get_month_summary', description: 'Resumo financeiro de um mês: totais, saldo e gasto por categoria.', parameters: { type: 'object', properties: { month: { type: 'string' } } } },
-    { name: 'get_overview', description: 'Panorama de um ano inteiro: receitas, despesas e saldo por mês.', parameters: { type: 'object', properties: { year: { type: 'string' } } } },
-    { name: 'create_budget', description: 'Define o orçamento mensal de uma categoria.', parameters: { type: 'object', properties: { category_name: { type: 'string' }, limit_cents: { type: 'integer' }, month: { type: 'string' } }, required: ['category_name', 'limit_cents'] } },
-    { name: 'list_budgets', description: 'Lista orçamentos definidos para um mês.', parameters: { type: 'object', properties: { month: { type: 'string' } } } },
-    { name: 'create_goal', description: 'Cria uma meta financeira.', parameters: { type: 'object', properties: { name: { type: 'string' }, target_cents: { type: 'integer' }, target_date: { type: 'string' }, initial_cents: { type: 'integer' } }, required: ['name', 'target_cents'] } },
-    { name: 'list_goals', description: 'Lista metas com ids, alvos e valores guardados.', parameters: { type: 'object' } },
-    { name: 'add_goal_contribution', description: 'Registra um aporte em uma meta pelo id.', parameters: { type: 'object', properties: { goal_id: { type: 'string' }, amount_cents: { type: 'integer' }, date: { type: 'string' }, note: { type: 'string' } }, required: ['goal_id', 'amount_cents'] } },
-    { name: 'create_recurring_rule', description: 'Cria uma conta fixa mensal.', parameters: { type: 'object', properties: { type: { type: 'string', enum: ['income', 'expense'] }, description: { type: 'string' }, amount_cents: { type: 'integer' }, category_name: { type: 'string' }, day_of_month: { type: 'integer' }, start_month: { type: 'string' }, end_month: { type: 'string' }, account: { type: 'string' } }, required: ['type', 'description', 'amount_cents', 'day_of_month'] } },
-    { name: 'list_recurring_rules', description: 'Lista contas fixas com ids.', parameters: { type: 'object' } },
-    { name: 'create_installments', description: 'Cria uma compra parcelada com geração automática das parcelas.', parameters: { type: 'object', properties: { description: { type: 'string' }, total_amount_cents: { type: 'integer' }, installments: { type: 'integer' }, first_date: { type: 'string' }, category_name: { type: 'string' }, account: { type: 'string' } }, required: ['description', 'total_amount_cents', 'installments', 'first_date'] } },
-    { name: 'list_installments', description: 'Lista compras parceladas com ids e status das parcelas.', parameters: { type: 'object' } },
-    { name: 'create_investment', description: 'Cria um investimento manual.', parameters: { type: 'object', properties: { name: { type: 'string' }, asset_class: { type: 'string' }, institution: { type: 'string' }, invested_cents: { type: 'integer' }, current_value_cents: { type: 'integer' } }, required: ['name', 'asset_class', 'invested_cents'] } },
-    { name: 'list_investments', description: 'Lista investimentos com ids e valores.', parameters: { type: 'object' } },
-    { name: 'update_investment', description: 'Atualiza um investimento pelo id.', parameters: { type: 'object', properties: { investment_id: { type: 'string' }, name: { type: 'string' }, asset_class: { type: 'string' }, institution: { type: 'string' }, invested_cents: { type: 'integer' }, current_value_cents: { type: 'integer' } }, required: ['investment_id'] } },
-    { name: 'delete_investment', description: 'Exclui um investimento pelo id.', parameters: { type: 'object', properties: { investment_id: { type: 'string' } }, required: ['investment_id'] } },
-    { name: 'list_categories', description: 'Lista as categorias do usuário.', parameters: { type: 'object' } },
-  ],
+const toolDefinitions: ToolDefinition[] = [
+  { name: 'create_transaction', description: 'Cria um lançamento de receita ou despesa.', parameters: { type: 'object', properties: { type: { type: 'string', enum: ['income', 'expense'] }, description: { type: 'string' }, amount_cents: { type: 'integer' }, date: { type: 'string' }, category_name: { type: 'string' }, status: { type: 'string', enum: ['paid', 'pending'] }, account: { type: 'string' }, notes: { type: 'string' } }, required: ['type', 'description', 'amount_cents'] } },
+  { name: 'update_transaction', description: 'Atualiza um lançamento existente pelo id.', parameters: { type: 'object', properties: { transaction_id: { type: 'string' }, description: { type: 'string' }, amount_cents: { type: 'integer' }, date: { type: 'string' }, status: { type: 'string', enum: ['paid', 'pending'] }, type: { type: 'string', enum: ['income', 'expense'] }, category_name: { type: 'string' }, notes: { type: 'string' } }, required: ['transaction_id'] } },
+  { name: 'delete_transaction', description: 'Exclui um lançamento pelo id.', parameters: { type: 'object', properties: { transaction_id: { type: 'string' } }, required: ['transaction_id'] } },
+  { name: 'list_transactions', description: 'Lista lançamentos de um mês, com filtros opcionais e ids.', parameters: { type: 'object', properties: { month: { type: 'string' }, type: { type: 'string', enum: ['income', 'expense'] }, status: { type: 'string', enum: ['paid', 'pending'] }, search: { type: 'string' } } } },
+  { name: 'get_month_summary', description: 'Resumo financeiro de um mês: totais, saldo e gasto por categoria.', parameters: { type: 'object', properties: { month: { type: 'string' } } } },
+  { name: 'get_overview', description: 'Panorama de um ano inteiro: receitas, despesas e saldo por mês.', parameters: { type: 'object', properties: { year: { type: 'string' } } } },
+  { name: 'create_budget', description: 'Define o orçamento mensal de uma categoria.', parameters: { type: 'object', properties: { category_name: { type: 'string' }, limit_cents: { type: 'integer' }, month: { type: 'string' } }, required: ['category_name', 'limit_cents'] } },
+  { name: 'list_budgets', description: 'Lista orçamentos definidos para um mês.', parameters: { type: 'object', properties: { month: { type: 'string' } } } },
+  { name: 'create_goal', description: 'Cria uma meta financeira.', parameters: { type: 'object', properties: { name: { type: 'string' }, target_cents: { type: 'integer' }, target_date: { type: 'string' }, initial_cents: { type: 'integer' } }, required: ['name', 'target_cents'] } },
+  { name: 'list_goals', description: 'Lista metas com ids, alvos e valores guardados.', parameters: { type: 'object' } },
+  { name: 'add_goal_contribution', description: 'Registra um aporte em uma meta pelo id.', parameters: { type: 'object', properties: { goal_id: { type: 'string' }, amount_cents: { type: 'integer' }, date: { type: 'string' }, note: { type: 'string' } }, required: ['goal_id', 'amount_cents'] } },
+  { name: 'create_recurring_rule', description: 'Cria uma conta fixa mensal.', parameters: { type: 'object', properties: { type: { type: 'string', enum: ['income', 'expense'] }, description: { type: 'string' }, amount_cents: { type: 'integer' }, category_name: { type: 'string' }, day_of_month: { type: 'integer' }, start_month: { type: 'string' }, end_month: { type: 'string' }, account: { type: 'string' } }, required: ['type', 'description', 'amount_cents', 'day_of_month'] } },
+  { name: 'list_recurring_rules', description: 'Lista contas fixas com ids.', parameters: { type: 'object' } },
+  { name: 'create_installments', description: 'Cria uma compra parcelada com geração automática das parcelas.', parameters: { type: 'object', properties: { description: { type: 'string' }, total_amount_cents: { type: 'integer' }, installments: { type: 'integer' }, first_date: { type: 'string' }, category_name: { type: 'string' }, account: { type: 'string' } }, required: ['description', 'total_amount_cents', 'installments', 'first_date'] } },
+  { name: 'list_installments', description: 'Lista compras parceladas com ids e status das parcelas.', parameters: { type: 'object' } },
+  { name: 'create_investment', description: 'Cria um investimento manual.', parameters: { type: 'object', properties: { name: { type: 'string' }, asset_class: { type: 'string' }, institution: { type: 'string' }, invested_cents: { type: 'integer' }, current_value_cents: { type: 'integer' } }, required: ['name', 'asset_class', 'invested_cents'] } },
+  { name: 'list_investments', description: 'Lista investimentos com ids e valores.', parameters: { type: 'object' } },
+  { name: 'update_investment', description: 'Atualiza um investimento pelo id.', parameters: { type: 'object', properties: { investment_id: { type: 'string' }, name: { type: 'string' }, asset_class: { type: 'string' }, institution: { type: 'string' }, invested_cents: { type: 'integer' }, current_value_cents: { type: 'integer' } }, required: ['investment_id'] } },
+  { name: 'delete_investment', description: 'Exclui um investimento pelo id.', parameters: { type: 'object', properties: { investment_id: { type: 'string' } }, required: ['investment_id'] } },
+  { name: 'list_categories', description: 'Lista as categorias do usuário.', parameters: { type: 'object' } },
+]
+
+const geminiTools = {
+  functionDeclarations: toolDefinitions.map((tool) => ({
+    name: tool.name,
+    description: tool.description,
+    parameters: tool.parameters,
+  })),
 }
 
+const openAiTools: KiloToolDefinition[] = toolDefinitions.map((tool) => ({
+  type: 'function',
+  function: {
+    name: tool.name,
+    description: tool.description,
+    parameters: tool.parameters,
+  },
+}))
+
 function buildSystemPrompt(context: string): string {
-  return `Você é o assistente do Controle Total, um app de finanças pessoais em português do Brasil. Você fala de forma direta, calma e adulta, sem jargão bancário.
+  return [
+    'Você é o assistente do Controle Total, um app de finanças pessoais em português do Brasil. Você fala de forma direta, calma e adulta, sem jargão bancário.',
+    '',
+    'CONTEXTO COMPLETO DO USUÁRIO (dados reais do banco):',
+    context,
+    '',
+    'REGRAS DE AÇÃO:',
+    '- Você tem autonomia para executar lançamentos e respostas. Use as ferramentas para AGIR no banco quando o pedido for claro.',
+    '- Valores: as ferramentas esperam CENTAVOS (ex.: R$ 123,45 → 12345). Converta com cuidado.',
+    '- Datas: formato AAAA-MM-DD. "hoje" é a data informada no contexto; "este mês" é o mês corrente.',
+    '- Categorias: passe category_name pelo nome; se não existir, a ferramenta cria uma automaticamente.',
+    '- Para alterar ou excluir algo que o usuário citou apenas pelo nome, liste primeiro (ferramenta list_*) para achar o id correto e depois execute.',
+    '- Se faltar um dado essencial (ex.: valor), pergunte antes de agir. Nunca invente valor.',
+    '- Ao concluir ações, confirme em uma frase curta o que foi feito e os valores. Ao responder perguntas, use os números do contexto ou de get_month_summary/get_overview, e cite que são dados do app.',
+    '- Excluições (delete_*) devem ser confirmadas de forma implícita: execute quando o usuário pedir claramente, e mencione o que foi excluído na resposta.',
+    '- Não dê conselhos de investimento regulados; fale dos dados que o usuário registrou.',
+  ].join('\n')
+}
 
-CONTEXTO COMPLETO DO USUÁRIO (dados reais do banco):
-${context}
+function toKiloMessages(history: HistoryItem[]): KiloChatMessage[] {
+  const out: KiloChatMessage[] = []
+  for (const item of history) {
+    if (item.role === 'user') {
+      out.push({ role: 'user', content: item.text })
+    } else if (item.role === 'assistant') {
+      const msg: KiloChatMessage = { role: 'assistant', content: item.text || null }
+      if (item.toolCalls && item.toolCalls.length) {
+        msg.tool_calls = item.toolCalls.map((call) => ({
+          id: call.id,
+          type: 'function',
+          function: { name: call.name, arguments: JSON.stringify(call.args) },
+        }))
+      }
+      if (item.kiloReasoning !== undefined) msg.reasoning_details = item.kiloReasoning
+      out.push(msg)
+    } else {
+      out.push({ role: 'tool', tool_call_id: item.toolCallId, content: item.result })
+    }
+  }
+  return out
+}
 
-REGRAS DE AÇÃO:
-- Você tem autonomia para executar lançamentos e respostas. Use as ferramentas para AGIR no banco quando o pedido for claro.
-- Valores: as ferramentas esperam CENTAVOS (ex.: R$ 123,45 → 12345). Converta com cuidado.
-- Datas: formato AAAA-MM-DD. "hoje" é a data informada no contexto; "este mês" é o mês corrente.
-- Categorias: passe category_name pelo nome; se não existir, a ferramenta cria uma automaticamente.
-- Para alterar ou excluir algo que o usuário citou apenas pelo nome, liste primeiro (ferramenta list_*) para achar o id correto e depois execute.
-- Se faltar um dado essencial (ex.: valor), pergunte antes de agir. Nunca invente valor.
-- Ao concluir ações, confirme em uma frase curta o que foi feito e os valores. Ao responder perguntas, use os números do contexto ou de get_month_summary/get_overview, e cite que são dados do app.
-- Excluições (delete_*) devem ser confirmadas de forma implícita: execute quando o usuário pedir claramente, e mencione o que foi excluído na resposta.
-- Não dê conselhos de investimento regulados; fale dos dados que o usuário registrou.`
+function toGeminiContents(history: HistoryItem[]): unknown[] {
+  const contents: unknown[] = []
+  let lastAssistantWasGemini = false
+  for (const item of history) {
+    if (item.role === 'user') {
+      contents.push({ role: 'user', parts: [{ text: item.text }] })
+      lastAssistantWasGemini = false
+    } else if (item.role === 'assistant') {
+      if (item.geminiParts && item.geminiParts.length) {
+        contents.push({ role: 'model', parts: item.geminiParts })
+        lastAssistantWasGemini = true
+      } else if (item.toolCalls && item.toolCalls.length) {
+        const parts: unknown[] = []
+        if (item.text) parts.push({ text: item.text })
+        for (const call of item.toolCalls) {
+          parts.push({ text: 'Chamada de ferramenta ' + call.name + ': ' + JSON.stringify(call.args) })
+        }
+        contents.push({ role: 'model', parts })
+        lastAssistantWasGemini = false
+      } else {
+        contents.push({ role: 'model', parts: [{ text: item.text }] })
+        lastAssistantWasGemini = true
+      }
+    } else {
+      if (lastAssistantWasGemini) {
+        contents.push({ role: 'user', parts: [{ functionResponse: { name: item.name, response: { result: item.result } } }] })
+      } else {
+        contents.push({ role: 'user', parts: [{ text: 'Resultado da ferramenta ' + item.name + ': ' + item.result }] })
+      }
+    }
+  }
+  return contents
+}
+
+async function kiloStep(key: string, system: string, history: HistoryItem[]): Promise<Step> {
+  const messages: KiloChatMessage[] = [{ role: 'system', content: system }, ...toKiloMessages(history)]
+  const { message, model } = await callKilo(key, messages, openAiTools)
+  const text = String(message.content ?? '').trim()
+  const rawCalls = (message.tool_calls ?? []).filter((call) => call?.function?.name)
+  if (!rawCalls.length) {
+    return { kind: 'text', text, provider: 'kilo', model }
+  }
+  const calls: ToolCall[] = rawCalls.map((call, index) => {
+    let args: Record<string, unknown> = {}
+    try {
+      const parsed = JSON.parse(String(call.function?.arguments ?? '{}'))
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) args = parsed as Record<string, unknown>
+    } catch {
+      args = {}
+    }
+    return { id: String(call.id ?? 'kilo_call_' + index), name: String(call.function?.name), args }
+  })
+  return { kind: 'tools', text, calls, provider: 'kilo', model, kiloReasoning: message.reasoning_details }
+}
+
+async function geminiStep(key: string, system: string, history: HistoryItem[], round: number): Promise<Step> {
+  const { data, model } = await generateWithFallback({
+    key,
+    systemInstruction: system,
+    contents: toGeminiContents(history),
+    tools: [geminiTools],
+  })
+  const parts: any[] = (data as any)?.candidates?.[0]?.content?.parts ?? []
+  const functionParts = parts.filter((part) => part.functionCall)
+  const text = parts.filter((part) => !part.thought).map((part) => part.text ?? '').join('').trim()
+  if (!functionParts.length) {
+    return { kind: 'text', text, provider: 'gemini', model }
+  }
+  const calls: ToolCall[] = functionParts.map((part, index) => ({
+    id: String(part.functionCall.id ?? 'gemini_call_' + round + '_' + index),
+    name: String(part.functionCall.name),
+    args: part.functionCall.args && typeof part.functionCall.args === 'object' ? part.functionCall.args : {},
+  }))
+  return { kind: 'tools', text, calls, provider: 'gemini', model, geminiParts: parts }
 }
 
 const chatInput = z.object({
@@ -155,8 +309,9 @@ export const assistantRoutes = new Hono<ApiEnv>()
 assistantRoutes.use('*', requireAuth)
 
 assistantRoutes.post('/chat', async (c) => {
-  const key = c.env.GEMINI_API_KEY
-  if (!key) {
+  const geminiKey = c.env.GEMINI_API_KEY
+  const kiloKey = c.env.KILO_API_KEY
+  if (!geminiKey && !kiloKey) {
     return c.json({ error: { code: 'missing_key', message: 'O assistente ainda não está configurado neste ambiente.' } }, 503)
   }
   const input = chatInput.safeParse(await c.req.json())
@@ -169,48 +324,77 @@ assistantRoutes.post('/chat', async (c) => {
   const month = currentMonth()
   const ctx: ToolContext = { db, uid, today, currentMonth: month }
   const context = await buildUserContext(ctx, month)
+  const system = buildSystemPrompt(context)
 
-  const contents: unknown[] = []
-  for (const message of input.data.messages.slice(-16)) {
-    contents.push({ role: message.role === 'user' ? 'user' : 'model', parts: [{ text: message.text }] })
-  }
+  const history: HistoryItem[] = input.data.messages.slice(-16).map((message) => (
+    message.role === 'user'
+      ? { role: 'user' as const, text: message.text }
+      : { role: 'assistant' as const, text: message.text }
+  ))
   const actions: ActionRecord[] = []
   let reply = ''
   let usedModel = ''
+  let usedProvider: Provider | '' = ''
+
+  let kiloUsable = Boolean(kiloKey)
+  if (kiloUsable && kiloKey) {
+    try {
+      kiloUsable = await kiloAutoFreeAvailable(kiloKey)
+    } catch (error) {
+      // Se a lista de modelos falhar, ainda tentamos o Kilo; o fallback cobre o resto.
+      console.warn('kilo model check failed', error instanceof Error ? error.message : error)
+    }
+  }
+  let provider: Provider = kiloUsable ? 'kilo' : 'gemini'
+  if (provider === 'gemini' && !geminiKey) {
+    return c.json({ error: { code: 'missing_key', message: 'O assistente ainda não está configurado neste ambiente.' } }, 503)
+  }
 
   try {
     for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
-      const { data, model } = await generateWithFallback({
-        key,
-        systemInstruction: buildSystemPrompt(context),
-        contents,
-        tools: [toolDeclarations],
-      })
-      usedModel = model
-      const candidates = (data as any)?.candidates ?? []
-      const parts = candidates[0]?.content?.parts ?? []
-      const functionCalls = parts.filter((part: any) => part.functionCall).map((part: any) => part.functionCall)
-      const text = parts.map((part: any) => part.text ?? '').join('').trim()
-      if (!functionCalls.length) {
-        reply = text
+      let step: Step
+      if (provider === 'kilo' && kiloKey) {
+        try {
+          step = await kiloStep(kiloKey, system, history)
+        } catch (error) {
+          console.warn('kilo failed, falling back to gemini', error instanceof Error ? error.message : error)
+          if (!geminiKey) throw error
+          provider = 'gemini'
+          step = await geminiStep(geminiKey, system, history, round)
+        }
+      } else {
+        if (!geminiKey) throw new Error('GEMINI_API_KEY ausente')
+        step = await geminiStep(geminiKey, system, history, round)
+      }
+      usedModel = step.model
+      usedProvider = step.provider
+      console.log('assistant step', step.provider, step.kind, step.model)
+      if (step.kind === 'text') {
+        reply = step.text
         break
       }
-      contents.push({ role: 'model', parts: functionCalls.map((call: any) => ({ functionCall: call })) })
-      const responses: unknown[] = []
-      for (const call of functionCalls) {
-        const result = await executeTool(ctx, call.name as ToolName, call.args ?? {})
+      history.push({
+        role: 'assistant',
+        text: step.text,
+        toolCalls: step.calls,
+        geminiParts: step.geminiParts,
+        kiloReasoning: step.kiloReasoning,
+      })
+      for (const call of step.calls) {
+        const result = await executeTool(ctx, call.name as ToolName, call.args)
         actions.push({ tool: call.name, summary: result.summary, ok: result.ok })
-        responses.push({ functionResponse: { name: call.name, response: { result: JSON.stringify(result.data ?? { summary: result.summary }), summary: result.summary, ok: result.ok } } })
+        const payload = JSON.stringify({ ok: result.ok, summary: result.summary, data: result.data ?? null })
+        history.push({ role: 'tool', toolCallId: call.id, name: call.name, result: payload })
       }
-      contents.push({ role: 'user', parts: responses })
       if (round === MAX_TOOL_ROUNDS - 1) {
-        reply = text || 'Concluí as ações, mas não consegui gerar o resumo final.'
+        reply = step.text || 'Concluí as ações, mas não consegui gerar o resumo final.'
       }
     }
   } catch (error) {
-    const message = error instanceof GeminiError ? error.message : 'O assistente não conseguiu responder agora.'
-    return c.json({ reply: '', actions, model: usedModel, error: message }, 502)
+    const message = error instanceof GeminiError || error instanceof KiloError ? error.message : 'O assistente não conseguiu responder agora.'
+    console.error('assistant error', error)
+    return c.json({ reply: '', actions, model: usedModel, provider: usedProvider, error: message }, 502)
   }
 
-  return c.json({ reply, actions, model: usedModel })
+  return c.json({ reply, actions, model: usedModel, provider: usedProvider })
 })

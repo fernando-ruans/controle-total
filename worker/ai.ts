@@ -114,6 +114,7 @@ async function callGenerate(model: string, options: GenerateOptions): Promise<{ 
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(60_000),
     },
   )
   return { response: await response.json(), status: response.status }
@@ -133,18 +134,28 @@ function isModelProblem(status: number, data: any): boolean {
  */
 export async function generateWithFallback(options: GenerateOptions): Promise<{ data: any; model: string }> {
   let models = orderModels(await listAvailableModels(options.key))
-  let attempts = 0
+  const tried = new Set<string>()
+  let refreshed = false
   let lastError: GeminiError | null = null
-  while (attempts < Math.min(models.length, 4)) {
-    const model = models[attempts]
-    attempts += 1
+  for (let attempts = 0; attempts < 4; attempts += 1) {
+    const model = models.find((candidate) => !tried.has(candidate.name))
+    if (!model) break
+    tried.add(model.name)
     const { response: data, status } = await callGenerate(model.name, options)
     if (status >= 200 && status < 300) return { data, model: model.name }
+    console.warn('gemini attempt failed', model.name, status, String(data?.error?.message ?? '').slice(0, 200))
     if (isModelProblem(status, data)) {
       // The cached list mentioned a model the API no longer serves: refresh.
-      invalidateModelCache()
-      models = orderModels(await listAvailableModels(options.key, true))
-      attempts = 0
+      if (!refreshed) {
+        refreshed = true
+        invalidateModelCache()
+        try {
+          models = orderModels(await listAvailableModels(options.key, true))
+        } catch {
+          // Keep the current list; the tried set prevents repeating the bad model.
+        }
+      }
+      lastError = new GeminiError(status, String(data?.error?.message ?? 'Modelo indisponível.'), true)
       continue
     }
     lastError = new GeminiError(status, String(data?.error?.message ?? 'Falha no Gemini.'), true)

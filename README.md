@@ -131,13 +131,14 @@ npm run build
 2. Registre um app Web e preencha as variáveis públicas `VITE_FIREBASE_*` mostradas em `.env.example`.
 3. Adicione o domínio do Worker em **Authentication → Settings → Authorized domains**.
 
-### Assistente (Gemini)
+### Assistente (Kilo Auto Free + Gemini)
 
-O chatbot usa a API do Google AI Studio (Gemini). Crie uma chave gratuita em <https://aistudio.google.com/apikey> e configure GEMINI_API_KEY no .dev.vars (local) ou como secret do Worker (produção).
+O chatbot usa o Kilo Gateway (compatível com OpenAI) como provedor principal, com o roteador gratuito kilo-auto/free, e o Google AI Studio (Gemini) como fallback automático. Configure KILO_API_KEY e GEMINI_API_KEY no .dev.vars (local) ou como secrets do Worker (produção).
 
-A integração é resiliente a mudanças de catálogo: antes de cada conversa o Worker consulta o endpoint ListModels da sua chave, filtra os modelos de texto disponíveis, prioriza a família flash mais recente e, se um modelo falhar (removido, 404, limite de quota ou instabilidade), refaz a descoberta e tenta o próximo automaticamente. Nenhuma mudança ou expiração de modelo no lado do Google derruba o assistente.
+Antes de cada conversa o Worker valida no catálogo do gateway se o kilo-auto/free está disponível (com cache de 30 min). Se o Kilo falhar por instabilidade, timeout, limite ou erro, a mesma conversa continua no Gemini. O fallback do Gemini é resiliente a mudanças de catálogo: ele consulta o endpoint ListModels da chave, filtra os modelos de texto disponíveis, prioriza a família flash mais recente e, se um modelo falhar (removido, 404, limite de quota ou instabilidade), refaz a descoberta e tenta o próximo automaticamente.
 
-O assistente tem acesso somente ao usuário autenticado: o contexto e as ações passam pelo mesmo isolamento por UID do restante da API. Sem GEMINI_API_KEY, o botão do assistente responde que o recurso ainda não está configurado.
+O assistente tem acesso somente ao usuário autenticado: o contexto e as ações passam pelo mesmo isolamento por UID do restante da API. Sem nenhuma das duas chaves, o botão do assistente responde que o recurso ainda não está configurado.
+
 
 ### Neon
 
@@ -157,6 +158,7 @@ npx wrangler login
 npx wrangler secret put DATABASE_URL
 npx wrangler secret put FIREBASE_PROJECT_ID
 npx wrangler secret put GEMINI_API_KEY
+npx wrangler secret put KILO_API_KEY
 npm run deploy
 ```
 
