@@ -150,6 +150,9 @@ const toolDefinitions: ToolDefinition[] = [
   { name: 'create_goal', description: 'Cria uma meta financeira.', parameters: { type: 'object', properties: { name: { type: 'string' }, target_cents: { type: 'integer' }, target_date: { type: 'string' }, initial_cents: { type: 'integer' } }, required: ['name', 'target_cents'] } },
   { name: 'list_goals', description: 'Lista metas com ids, alvos e valores guardados.', parameters: { type: 'object' } },
   { name: 'add_goal_contribution', description: 'Registra um aporte em uma meta pelo id.', parameters: { type: 'object', properties: { goal_id: { type: 'string' }, amount_cents: { type: 'integer' }, date: { type: 'string' }, note: { type: 'string' } }, required: ['goal_id', 'amount_cents'] } },
+  { name: 'update_goal', description: 'Atualiza nome, valor-alvo, prazo ou status (active/completed/archived) de uma meta pelo id.', parameters: { type: 'object', properties: { goal_id: { type: 'string' }, name: { type: 'string' }, target_cents: { type: 'integer' }, target_date: { type: 'string' }, status: { type: 'string', enum: ['active', 'completed', 'archived'] } }, required: ['goal_id'] } },
+  { name: 'archive_goal', description: 'Arquiva uma meta pelo id, preservando o histórico de aportes.', parameters: { type: 'object', properties: { goal_id: { type: 'string' } }, required: ['goal_id'] } },
+  { name: 'delete_goal', description: 'Exclui permanentemente uma meta e seus aportes pelo id.', parameters: { type: 'object', properties: { goal_id: { type: 'string' } }, required: ['goal_id'] } },
   { name: 'create_recurring_rule', description: 'Cria uma conta fixa mensal.', parameters: { type: 'object', properties: { type: { type: 'string', enum: ['income', 'expense'] }, description: { type: 'string' }, amount_cents: { type: 'integer' }, category_name: { type: 'string' }, day_of_month: { type: 'integer' }, start_month: { type: 'string' }, end_month: { type: 'string' }, account: { type: 'string' } }, required: ['type', 'description', 'amount_cents', 'day_of_month'] } },
   { name: 'list_recurring_rules', description: 'Lista contas fixas com ids.', parameters: { type: 'object' } },
   { name: 'create_installments', description: 'Cria uma compra parcelada com geração automática das parcelas.', parameters: { type: 'object', properties: { description: { type: 'string' }, total_amount_cents: { type: 'integer' }, installments: { type: 'integer' }, first_date: { type: 'string' }, category_name: { type: 'string' }, account: { type: 'string' } }, required: ['description', 'total_amount_cents', 'installments', 'first_date'] } },
@@ -194,6 +197,7 @@ function buildSystemPrompt(context: string): string {
     '- Se faltar um dado essencial (ex.: valor), pergunte antes de agir. Nunca invente valor.',
     '- Ao concluir ações, confirme em uma frase curta o que foi feito e os valores. Ao responder perguntas, use os números do contexto ou de get_month_summary/get_overview, e cite que são dados do app.',
     '- Excluições (delete_*) devem ser confirmadas de forma implícita: execute quando o usuário pedir claramente, e mencione o que foi excluído na resposta.',
+    '- Metas: use archive_goal para arquivar (histórico preservado) e delete_goal para apagar permanentemente (junto com os aportes). Use update_goal para renomear, mudar o alvo, o prazo ou reativar uma meta arquivada (status active). Sempre liste as metas antes para obter o id correto.',
     '- Não dê conselhos de investimento regulados; fale dos dados que o usuário registrou.',
   ].join('\n')
 }

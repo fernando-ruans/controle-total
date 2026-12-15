@@ -85,6 +85,9 @@ export type ToolName =
   | 'create_goal'
   | 'add_goal_contribution'
   | 'list_goals'
+  | 'update_goal'
+  | 'archive_goal'
+  | 'delete_goal'
   | 'create_recurring_rule'
   | 'list_recurring_rules'
   | 'create_installments'
@@ -306,6 +309,37 @@ async function dispatch(ctx: ToolContext, name: ToolName, args: Record<string, u
         await ctx.db.update(schema.goals).set({ status: 'completed', updatedAt: new Date() }).where(eq(schema.goals.id, goalId))
       }
       return ok(`Aporte de R$ ${(amountCents / 100).toFixed(2).replace('.', ',')} na meta ${goal.name}`)
+    }
+    case 'update_goal': {
+      const goalId = String(args.goal_id ?? '')
+      const [goal] = await ctx.db.select().from(schema.goals).where(and(eq(schema.goals.id, goalId), eq(schema.goals.userId, ctx.uid))).limit(1)
+      if (!goal) return fail('Meta não encontrada. Use list_goals para ver os ids.')
+      const updates: Partial<typeof schema.goals.$inferInsert> = { updatedAt: new Date() }
+      if (args.name !== undefined) {
+        const name = String(args.name).trim().slice(0, 90)
+        if (!name) return fail('Informe um nome para a meta.')
+        updates.name = name
+      }
+      if (args.target_cents !== undefined) updates.targetCents = cents(args.target_cents, 'Alvo')
+      if (args.target_date !== undefined) updates.targetDate = args.target_date === null || args.target_date === '' ? null : isoDate(args.target_date, 'Prazo')
+      if (args.status === 'active' || args.status === 'completed' || args.status === 'archived') updates.status = args.status
+      await ctx.db.update(schema.goals).set(updates).where(and(eq(schema.goals.id, goalId), eq(schema.goals.userId, ctx.uid)))
+      return ok('Meta "' + (updates.name ?? goal.name) + '" atualizada.', { id: goalId })
+    }
+    case 'archive_goal': {
+      const goalId = String(args.goal_id ?? '')
+      const [goal] = await ctx.db.select().from(schema.goals).where(and(eq(schema.goals.id, goalId), eq(schema.goals.userId, ctx.uid))).limit(1)
+      if (!goal) return fail('Meta não encontrada. Use list_goals para ver os ids.')
+      if (goal.status === 'archived') return ok('A meta "' + goal.name + '" já estava arquivada.')
+      await ctx.db.update(schema.goals).set({ status: 'archived', updatedAt: new Date() }).where(and(eq(schema.goals.id, goalId), eq(schema.goals.userId, ctx.uid)))
+      return ok('Meta arquivada: ' + goal.name + '. O histórico de aportes foi preservado.')
+    }
+    case 'delete_goal': {
+      const goalId = String(args.goal_id ?? '')
+      const [goal] = await ctx.db.select().from(schema.goals).where(and(eq(schema.goals.id, goalId), eq(schema.goals.userId, ctx.uid))).limit(1)
+      if (!goal) return fail('Meta não encontrada. Use list_goals para ver os ids.')
+      await ctx.db.delete(schema.goals).where(and(eq(schema.goals.id, goalId), eq(schema.goals.userId, ctx.uid)))
+      return ok('Meta excluída permanentemente: ' + goal.name + ' (junto com seus aportes).')
     }
     case 'create_recurring_rule': {
       const type = args.type === 'income' ? 'income' : 'expense'

@@ -785,6 +785,16 @@ apiRoutes.post('/goals/:id/contributions', async (c) => {
   return c.json(goals.find((item) => item.id === id), 201)
 })
 
+apiRoutes.delete('/goals/:id', async (c) => {
+  const db = createDb(c.env)
+  const result = await db
+    .delete(schema.goals)
+    .where(and(eq(schema.goals.id, c.req.param('id')), eq(schema.goals.userId, c.get('uid'))))
+    .returning({ id: schema.goals.id })
+  if (!result.length) throw new HttpError(404, 'not_found', 'Meta não encontrada.')
+  return c.body(null, 204)
+})
+
 apiRoutes.get('/investments', async (c) => {
   const db = createDb(c.env)
   const uid = c.get('uid')
