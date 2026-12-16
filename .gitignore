@@ -32,3 +32,6 @@ playwright-report
 !.dev.vars.example
 .env*
 !.env.example
+
+# APK deliverables
+releases/*.apk

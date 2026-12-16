@@ -17,9 +17,15 @@
     "db:studio": "drizzle-kit studio",
     "preview": "npm run build && vite preview",
     "deploy": "npm run build && wrangler deploy",
-    "cf-typegen": "wrangler types"
+    "cf-typegen": "wrangler types",
+    "build:local": "tsc -b && VITE_LOCAL=true vite build",
+    "android:sync": "npx cap sync android",
+    "android:apk": "cd android && ./gradlew assembleDebug"
   },
   "dependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/cli": "^9.2.0",
+    "@capacitor/core": "^9.2.0",
     "@fontsource-variable/fraunces": "^5.3.1",
     "@fontsource-variable/manrope": "^5.3.2",
     "@hookform/resolvers": "^7.0.13",
@@ -34,6 +40,7 @@
     "react-dom": "^19.3.1",
     "react-hook-form": "^7.93.0",
     "react-router-dom": "^7.18.7",
+    "sql.js": "^1.17.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -43,6 +50,7 @@
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "@types/sql.js": "^1.16.1",
     "@vitejs/plugin-react": "^6.3.0",
     "dotenv": "^18.0.10",
     "drizzle-kit": "^0.31.11",

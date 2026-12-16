@@ -7,6 +7,9 @@ import { useBootstrap, useMonth } from '../lib/query'
 import { monthLabel } from '../lib/dates'
 import type { Category } from '../lib/types'
 import { Button, ConfirmDialog, PageHeading, useToast } from '../components/ui'
+import { Field } from '../components/ui'
+import { isLocalMode } from '../lib/env'
+import { getAiConfig, setAiConfig } from '../lib/localAssistant'
 import { CategoryDrawer } from '../components/CategoryDrawer'
 
 function download(blob: Blob, name: string) {
@@ -27,6 +30,14 @@ export function SettingsPage() {
   const [categoryDrawer, setCategoryDrawer] = useState<{ open: boolean; category: Category | null }>({ open: false, category: null })
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [aiBaseUrl, setAiBaseUrl] = useState(() => getAiConfig().baseUrl)
+  const [aiModel, setAiModel] = useState(() => getAiConfig().model)
+  const [aiKey, setAiKey] = useState(() => getAiConfig().apiKey)
+
+  const saveAiConfig = () => {
+    setAiConfig({ baseUrl: aiBaseUrl, model: aiModel, apiKey: aiKey })
+    toast('Configurações de IA salvas.')
+  }
   const categories = data?.categories ?? []
 
   const exportData = async (format: 'csv' | 'json') => {
@@ -63,9 +74,22 @@ export function SettingsPage() {
       <PageHeading title="Ajustes" description="Categorias, dados da conta e uma saída limpa quando precisar." />
 
       <section className="settings-section" aria-labelledby="account-heading">
-        <div className="settings-section__header"><div><h2 id="account-heading">Conta</h2><p>Você está conectado como {user?.email}.</p></div><span className="account-chip">{isDemo ? 'Demonstração' : 'Google'}</span></div>
+        <div className="settings-section__header"><div><h2 id="account-heading">Conta</h2><p>Você está conectado como {user?.email}.</p></div><span className="account-chip">{isDemo ? 'Demonstração' : isLocalMode ? 'Local' : 'Google'}</span></div>
         <div className="settings-row"><div><strong>Controle Total</strong><span>Seus dados financeiros ficam ligados somente a esta conta.</span></div><button className="text-button" onClick={() => void logout()}>Sair</button></div>
       </section>
+
+      {isLocalMode ? (
+        <section className="settings-section" aria-labelledby="ai-heading">
+          <div className="settings-section__header"><div><h2 id="ai-heading">Assistente de IA</h2><p>Seus dados ficam no aparelho; só o assistente usa este endpoint compatível com OpenAI (chat/completions).</p></div></div>
+          <div className="ai-config-form">
+            <Field label="Endpoint (base URL)" htmlFor="ai-base-url"><input id="ai-base-url" value={aiBaseUrl} onChange={(event) => setAiBaseUrl(event.target.value)} placeholder="https://ai-gateway.kilo.ai/api/v1" autoComplete="off" /></Field>
+            <Field label="Modelo" htmlFor="ai-model"><input id="ai-model" value={aiModel} onChange={(event) => setAiModel(event.target.value)} placeholder="kilo-auto/free" autoComplete="off" /></Field>
+            <Field label="Chave da API" htmlFor="ai-key" hint="Opcional, conforme o endpoint"><input id="ai-key" type="password" value={aiKey} onChange={(event) => setAiKey(event.target.value)} placeholder="Deixe vazio se não for exigida" autoComplete="off" /></Field>
+            <div className="ai-config-form__action"><Button variant="primary" onClick={saveAiConfig}>Salvar IA</Button></div>
+          </div>
+          <p className="table-hint">Exemplo: Kilo Gateway — https://ai-gateway.kilo.ai/api/v1 · modelo kilo-auto/free. O assistente executa as ações diretamente nos dados locais do aparelho.</p>
+        </section>
+      ) : null}
 
       <section className="settings-section" aria-labelledby="categories-heading">
         <div className="settings-section__header"><div><h2 id="categories-heading">Categorias</h2><p>Organize as despesas e receitas do seu jeito.</p></div><Button variant="secondary" size="sm" onClick={() => setCategoryDrawer({ open: true, category: null })}><Plus size={15} /> Nova categoria</Button></div>
@@ -94,7 +118,7 @@ export function SettingsPage() {
 
       <section className="settings-section settings-section--danger" aria-labelledby="danger-heading">
         <div className="settings-section__header"><div><h2 id="danger-heading">Apagar meus dados</h2><p>Remove lançamentos, orçamentos, metas e investimentos desta conta.</p></div></div>
-        <div className="settings-row"><div><strong>Excluir dados financeiros</strong><span>A conta Google continua existindo; somente os dados deste app são apagados.</span></div><button className="text-button text-button--danger" onClick={() => setConfirmDelete(true)}><Trash2 size={15} /> Apagar dados</button></div>
+        <div className="settings-row"><div><strong>Excluir dados financeiros</strong><span>A conta continua existindo; somente os dados financeiros deste app são apagados.</span></div><button className="text-button text-button--danger" onClick={() => setConfirmDelete(true)}><Trash2 size={15} /> Apagar dados</button></div>
       </section>
 
       <CategoryDrawer open={categoryDrawer.open} onClose={() => setCategoryDrawer({ open: false, category: null })} category={categoryDrawer.category} />

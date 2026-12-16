@@ -4344,3 +4344,49 @@ ol {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Local mode */
+.local-auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.local-auth-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.local-auth-tabs button {
+  min-height: 40px;
+  border: 0;
+  background: var(--paper);
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--muted);
+}
+
+.local-auth-tabs button.is-active {
+  background: var(--primary);
+  color: var(--paper);
+}
+
+.local-auth-submit {
+  width: 100%;
+}
+
+.ai-config-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  align-items: end;
+}
+
+.ai-config-form__action {
+  display: flex;
+  align-items: flex-end;
+}

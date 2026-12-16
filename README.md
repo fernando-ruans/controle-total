@@ -140,6 +140,26 @@ Antes de cada conversa o Worker valida no catálogo do gateway se o kilo-auto/fr
 O assistente tem acesso somente ao usuário autenticado: o contexto e as ações passam pelo mesmo isolamento por UID do restante da API. Sem nenhuma das duas chaves, o botão do assistente responde que o recurso ainda não está configurado.
 
 
+## App Android local (APK)
+
+O projeto android/ empacota o app com Capacitor em modo totalmente local:
+
+- cadastro e login locais (senha com PBKDF2) e dados financeiros persistidos em um banco SQLite no aparelho (sql.js + IndexedDB), separados por usuário;
+- o único recurso externo é o assistente de IA, configurável em Ajustes → Assistente de IA: endpoint compatível com OpenAI (/chat/completions), modelo e chave opcional. O padrão aponta para o Kilo Gateway (https://ai-gateway.kilo.ai/api/v1, modelo kilo-auto/free);
+- o assistente executa as mesmas ações (lançamentos, metas, orçamentos etc.) diretamente no SQLite do aparelho.
+
+Build local:
+
+    npm run build:local
+    npm run android:sync
+    npm run android:apk
+
+O APK fica em android/app/build/outputs/apk/debug/app-debug.apk. Para instalar com o Genymotion ou um aparelho:
+
+    adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+
+Para usar o SDK Android local, crie android/local.properties com sdk.dir=/caminho/do/Android/sdk (arquivo não versionado).
+
 ### Neon
 
 1. Provisione o Postgres pelo Neon (aqui foi usado o Marketplace da Vercel).

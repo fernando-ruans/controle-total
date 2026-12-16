@@ -1,5 +1,6 @@
 import { demoApi } from './demo'
-import { isDemoMode } from './env'
+import { isDemoMode, isLocalMode } from './env'
+import { localAssistantApi } from './localAssistant'
 import { firebaseAuth } from './firebase'
 import type {
   BootstrapData,
@@ -64,22 +65,22 @@ function queryString(values: Record<string, string | undefined>): string {
 
 export const api = {
   async getBootstrap(): Promise<BootstrapData> {
-    if (isDemoMode) return demoApi.getBootstrap()
+    if (isDemoMode || isLocalMode) return demoApi.getBootstrap()
     return request('/api/me')
   },
 
   async getDashboard(month: string): Promise<DashboardData> {
-    if (isDemoMode) return demoApi.getDashboard(month)
+    if (isDemoMode || isLocalMode) return demoApi.getDashboard(month)
     return request(`/api/dashboard${queryString({ mes: month })}`)
   },
 
   async getOverview(year: number | 'all'): Promise<OverviewData> {
-    if (isDemoMode) return demoApi.getOverview(year)
+    if (isDemoMode || isLocalMode) return demoApi.getOverview(year)
     return request(`/api/overview${queryString({ ano: year === 'all' ? 'all' : String(year) })}`)
   },
 
   async getTransactions(month: string, filters: TransactionFilters = {}): Promise<Transaction[]> {
-    if (isDemoMode) return demoApi.getTransactions(month, filters)
+    if (isDemoMode || isLocalMode) return demoApi.getTransactions(month, filters)
     return request(
       `/api/transactions${queryString({
         mes: month,
@@ -92,7 +93,7 @@ export const api = {
   },
 
   async createTransaction(input: TransactionInput): Promise<Transaction> {
-    if (isDemoMode) return demoApi.createTransaction(input)
+    if (isDemoMode || isLocalMode) return demoApi.createTransaction(input)
     return request('/api/transactions', { method: 'POST', body: JSON.stringify(input) })
   },
 
@@ -100,22 +101,22 @@ export const api = {
     id: string,
     input: Partial<TransactionInput> & { status?: TransactionStatus },
   ): Promise<Transaction> {
-    if (isDemoMode) return demoApi.updateTransaction(id, input)
+    if (isDemoMode || isLocalMode) return demoApi.updateTransaction(id, input)
     return request(`/api/transactions/${id}`, { method: 'PATCH', body: JSON.stringify(input) })
   },
 
   async deleteTransaction(id: string): Promise<void> {
-    if (isDemoMode) return demoApi.deleteTransaction(id)
+    if (isDemoMode || isLocalMode) return demoApi.deleteTransaction(id)
     await request(`/api/transactions/${id}`, { method: 'DELETE' })
   },
 
   async getBudgets(month: string): Promise<{ rows: BudgetRow[]; month: string }> {
-    if (isDemoMode) return demoApi.getBudgets(month)
+    if (isDemoMode || isLocalMode) return demoApi.getBudgets(month)
     return request(`/api/budgets${queryString({ mes: month })}`)
   },
 
   async setBudget(categoryId: string, month: string, limitCents: number): Promise<void> {
-    if (isDemoMode) return demoApi.setBudget(categoryId, month, limitCents)
+    if (isDemoMode || isLocalMode) return demoApi.setBudget(categoryId, month, limitCents)
     await request(`/api/budgets/${categoryId}${queryString({ mes: month })}`, {
       method: 'PUT',
       body: JSON.stringify({ limitCents }),
@@ -123,22 +124,22 @@ export const api = {
   },
 
   async getGoals(): Promise<Goal[]> {
-    if (isDemoMode) return demoApi.getGoals()
+    if (isDemoMode || isLocalMode) return demoApi.getGoals()
     return request('/api/goals')
   },
 
   async createGoal(input: GoalInput): Promise<Goal> {
-    if (isDemoMode) return demoApi.createGoal(input)
+    if (isDemoMode || isLocalMode) return demoApi.createGoal(input)
     return request('/api/goals', { method: 'POST', body: JSON.stringify(input) })
   },
 
   async updateGoal(id: string, input: Partial<GoalInput> & { status?: 'active' | 'completed' | 'archived' }): Promise<Goal> {
-    if (isDemoMode) return demoApi.updateGoal(id, input)
+    if (isDemoMode || isLocalMode) return demoApi.updateGoal(id, input)
     return request(`/api/goals/${id}`, { method: 'PATCH', body: JSON.stringify(input) })
   },
 
   async addContribution(goalId: string, amountCents: number, date: string, note?: string | null): Promise<Goal> {
-    if (isDemoMode) return demoApi.addContribution(goalId, amountCents, date, note)
+    if (isDemoMode || isLocalMode) return demoApi.addContribution(goalId, amountCents, date, note)
     return request(`/api/goals/${goalId}/contributions`, {
       method: 'POST',
       body: JSON.stringify({ amountCents, date, note }),
@@ -146,72 +147,72 @@ export const api = {
   },
 
   async archiveGoal(id: string): Promise<void> {
-    if (isDemoMode) return demoApi.archiveGoal(id)
+    if (isDemoMode || isLocalMode) return demoApi.archiveGoal(id)
     await request(`/api/goals/${id}`, { method: 'PATCH', body: JSON.stringify({ status: 'archived' }) })
   },
 
   async getInvestments(): Promise<Investment[]> {
-    if (isDemoMode) return demoApi.getInvestments()
+    if (isDemoMode || isLocalMode) return demoApi.getInvestments()
     return request('/api/investments')
   },
 
   async createInvestment(input: InvestmentInput): Promise<Investment> {
-    if (isDemoMode) return demoApi.createInvestment(input)
+    if (isDemoMode || isLocalMode) return demoApi.createInvestment(input)
     return request('/api/investments', { method: 'POST', body: JSON.stringify(input) })
   },
 
   async updateInvestment(id: string, input: Partial<InvestmentInput>): Promise<Investment> {
-    if (isDemoMode) return demoApi.updateInvestment(id, input)
+    if (isDemoMode || isLocalMode) return demoApi.updateInvestment(id, input)
     return request(`/api/investments/${id}`, { method: 'PATCH', body: JSON.stringify(input) })
   },
 
   async deleteInvestment(id: string): Promise<void> {
-    if (isDemoMode) return demoApi.deleteInvestment(id)
+    if (isDemoMode || isLocalMode) return demoApi.deleteInvestment(id)
     await request(`/api/investments/${id}`, { method: 'DELETE' })
   },
 
   async getRules(): Promise<RecurringRule[]> {
-    if (isDemoMode) return demoApi.getRules()
+    if (isDemoMode || isLocalMode) return demoApi.getRules()
     return request('/api/recurring-rules')
   },
 
   async createRule(input: RecurringInput): Promise<RecurringRule> {
-    if (isDemoMode) return demoApi.createRule(input)
+    if (isDemoMode || isLocalMode) return demoApi.createRule(input)
     return request('/api/recurring-rules', { method: 'POST', body: JSON.stringify(input) })
   },
 
   async updateRule(id: string, input: Partial<RecurringInput>): Promise<RecurringRule> {
-    if (isDemoMode) return demoApi.updateRule(id, input)
+    if (isDemoMode || isLocalMode) return demoApi.updateRule(id, input)
     return request(`/api/recurring-rules/${id}`, { method: 'PATCH', body: JSON.stringify(input) })
   },
 
   async deleteRule(id: string): Promise<void> {
-    if (isDemoMode) return demoApi.deleteRule(id)
+    if (isDemoMode || isLocalMode) return demoApi.deleteRule(id)
     await request(`/api/recurring-rules/${id}`, { method: 'DELETE' })
   },
 
   async ensureMonth(month: string): Promise<{ created: number }> {
-    if (isDemoMode) return demoApi.ensureMonth(month)
+    if (isDemoMode || isLocalMode) return demoApi.ensureMonth(month)
     return request('/api/months/ensure', { method: 'POST', body: JSON.stringify({ month }) })
   },
 
   async getInstallments(): Promise<InstallmentPlan[]> {
-    if (isDemoMode) return demoApi.getInstallments()
+    if (isDemoMode || isLocalMode) return demoApi.getInstallments()
     return request('/api/installments')
   },
 
   async createInstallments(input: InstallmentInput): Promise<InstallmentPlan> {
-    if (isDemoMode) return demoApi.createInstallments(input)
+    if (isDemoMode || isLocalMode) return demoApi.createInstallments(input)
     return request('/api/installments', { method: 'POST', body: JSON.stringify(input) })
   },
 
   async deleteInstallments(id: string): Promise<void> {
-    if (isDemoMode) return demoApi.deleteInstallments(id)
+    if (isDemoMode || isLocalMode) return demoApi.deleteInstallments(id)
     await request(`/api/installments/${id}`, { method: 'DELETE' })
   },
 
   async exportData(format: 'json' | 'csv', month: string): Promise<Blob> {
-    if (isDemoMode) return demoApi.exportData(format, month)
+    if (isDemoMode || isLocalMode) return demoApi.exportData(format, month)
     const token = await firebaseAuth?.currentUser?.getIdToken()
     const response = await fetch(`/api/export${queryString({ format, mes: month })}`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
@@ -221,27 +222,27 @@ export const api = {
   },
 
   async deleteAccount(): Promise<void> {
-    if (isDemoMode) return demoApi.deleteAccount()
+    if (isDemoMode || isLocalMode) return demoApi.deleteAccount()
     await request('/api/account', { method: 'DELETE' })
   },
 
   async createCategory(input: CategoryInput): Promise<Category> {
-    if (isDemoMode) return demoApi.createCategory(input)
+    if (isDemoMode || isLocalMode) return demoApi.createCategory(input)
     return request('/api/categories', { method: 'POST', body: JSON.stringify(input) })
   },
 
   async updateCategory(id: string, input: Partial<CategoryInput>): Promise<Category> {
-    if (isDemoMode) return demoApi.updateCategory(id, input)
+    if (isDemoMode || isLocalMode) return demoApi.updateCategory(id, input)
     return request(`/api/categories/${id}`, { method: 'PATCH', body: JSON.stringify(input) })
   },
 
   async deleteCategory(id: string): Promise<void> {
-    if (isDemoMode) return demoApi.deleteCategory(id)
+    if (isDemoMode || isLocalMode) return demoApi.deleteCategory(id)
     await request(`/api/categories/${id}`, { method: 'DELETE' })
   },
 
   async resetDemo(): Promise<void> {
-    if (isDemoMode) return demoApi.resetDemo()
+    if (isDemoMode || isLocalMode) return demoApi.resetDemo()
   },
 }
 
@@ -332,25 +333,43 @@ async function assistantRequest<T>(path: string, init: RequestInit = {}): Promis
   return response.json() as Promise<T>
 }
 
+async function localCall<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run()
+  } catch (error) {
+    if (error instanceof ApiError) throw error
+    const status = typeof (error as { status?: unknown })?.status === 'number' ? (error as { status: number }).status : 500
+    const apiError = new ApiError(error instanceof Error ? error.message : 'Falha no assistente.', status)
+    const payload = (error as { payload?: unknown })?.payload
+    if (payload !== undefined) Object.assign(apiError, { payload })
+    throw apiError
+  }
+}
+
 export const assistantApi = {
   async chat(input: {
     conversationId?: string | null
     message?: { text: string; attachments?: AssistantAttachment[] }
     retry?: boolean
   }): Promise<AssistantChatResponse> {
+    if (isLocalMode) return localCall(() => localAssistantApi.chat(input))
     return assistantRequest('/api/assistant/chat', { method: 'POST', body: JSON.stringify(input) })
   },
   async listConversations(): Promise<AssistantConversationSummary[]> {
+    if (isLocalMode) return localCall(() => localAssistantApi.listConversations())
     const data = await assistantRequest<{ conversations: AssistantConversationSummary[] }>('/api/assistant/conversations')
     return data.conversations
   },
   async getConversation(id: string): Promise<AssistantConversationDetail> {
+    if (isLocalMode) return localCall(() => localAssistantApi.getConversation(id))
     return assistantRequest('/api/assistant/conversations/' + id)
   },
   async renameConversation(id: string, title: string): Promise<void> {
+    if (isLocalMode) return localCall(() => localAssistantApi.renameConversation(id, title))
     await assistantRequest('/api/assistant/conversations/' + id, { method: 'PATCH', body: JSON.stringify({ title }) })
   },
   async deleteConversation(id: string): Promise<void> {
+    if (isLocalMode) return localCall(() => localAssistantApi.deleteConversation(id))
     await assistantRequest('/api/assistant/conversations/' + id, { method: 'DELETE' })
   },
 }

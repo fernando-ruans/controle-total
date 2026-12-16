@@ -12,5 +12,7 @@ export const isFirebaseConfigured = Boolean(
     firebaseConfig.appId,
 )
 
+export const isLocalMode = import.meta.env.VITE_LOCAL === 'true'
+
 export const isDemoMode =
-  import.meta.env.VITE_DEMO === 'true' || (import.meta.env.DEV && !isFirebaseConfigured)
+  !isLocalMode && (import.meta.env.VITE_DEMO === 'true' || (import.meta.env.DEV && !isFirebaseConfigured))

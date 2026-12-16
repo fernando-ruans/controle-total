@@ -15,8 +15,9 @@ import {
   signOut,
   type User as FirebaseUser,
 } from 'firebase/auth'
-import { isDemoMode } from './env'
+import { isDemoMode, isLocalMode } from './env'
 import { firebaseAuth } from './firebase'
+import { loginLocalUser, logoutLocalUser, registerLocalUser, restoreLocalSession } from './localAuth'
 
 export interface AuthUser {
   id: string
@@ -32,6 +33,8 @@ interface AuthContextValue {
   status: AuthStatus
   isDemo: boolean
   login: () => Promise<void>
+  register: (name: string, email: string, password: string) => Promise<void>
+  loginWithPassword: (email: string, password: string) => Promise<void>
   logout: () => Promise<void>
   authError: string | null
 }
@@ -55,11 +58,22 @@ function fromFirebase(user: FirebaseUser): AuthUser {
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<AuthUser | null>(isDemoMode ? demoUser : null)
-  const [status, setStatus] = useState<AuthStatus>(isDemoMode ? 'signed-in' : 'loading')
+  const [user, setUser] = useState<AuthUser | null>(() => (isLocalMode ? null : isDemoMode ? demoUser : null))
+  const [status, setStatus] = useState<AuthStatus>(() => (isLocalMode ? 'loading' : isDemoMode ? 'signed-in' : 'loading'))
   const [authError, setAuthError] = useState<string | null>(null)
 
   useEffect(() => {
+    if (isLocalMode) {
+      const profile = restoreLocalSession()
+      if (profile) {
+        setUser(profile)
+        setStatus('signed-in')
+      } else {
+        setUser(null)
+        setStatus('signed-out')
+      }
+      return
+    }
     if (isDemoMode) return
     if (!firebaseAuth) {
       setStatus('unconfigured')
@@ -96,6 +110,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = async () => {
     setAuthError(null)
+    if (isLocalMode) return
     if (isDemoMode) {
       setUser(demoUser)
       setStatus('signed-in')
@@ -120,14 +135,42 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }
 
+  const loginWithPassword = async (email: string, password: string) => {
+    setAuthError(null)
+    try {
+      const profile = await loginLocalUser(email, password)
+      setUser(profile)
+      setStatus('signed-in')
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : 'Não foi possível entrar.')
+    }
+  }
+
+  const register = async (name: string, email: string, password: string) => {
+    setAuthError(null)
+    try {
+      const profile = await registerLocalUser(name, email, password)
+      setUser(profile)
+      setStatus('signed-in')
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : 'Não foi possível criar a conta.')
+    }
+  }
+
   const logout = async () => {
+    if (isLocalMode) {
+      logoutLocalUser()
+      setUser(null)
+      setStatus('signed-out')
+      return
+    }
     if (firebaseAuth) await signOut(firebaseAuth)
     setUser(null)
     setStatus('signed-out')
   }
 
   const value = useMemo<AuthContextValue>(
-    () => ({ user, status, isDemo: isDemoMode, login, logout, authError }),
+    () => ({ user, status, isDemo: isDemoMode, login, register, loginWithPassword, logout, authError }),
     [user, status, authError],
   )
 

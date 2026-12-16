@@ -1,4 +1,7 @@
 import { addMonths, addMonthsToDate, currentMonth, dateForMonthDay, monthLabel, monthOf, todayIso } from './dates'
+import { isLocalMode } from './env'
+import { kvGet, kvRemove, kvSet, scopedKey } from './localDb'
+import { getActiveLocalProfile } from './localAuth'
 import type {
   BootstrapData,
   BudgetRow,
@@ -25,7 +28,7 @@ import type {
 
 const STORAGE_KEY = 'controle-total-demo-v3'
 const CATEGORY_KEY = 'controle-total-demo-categories-v3'
-let restoredCategories = false
+let loadedCategoryScope: string | null = null
 
 interface DemoStore {
   transactions: Transaction[]
@@ -43,7 +46,7 @@ const user: UserProfile = {
   photoUrl: null,
 }
 
-const categories: Category[] = [
+const defaultCategories: Category[] = [
   { id: 'cat-home', name: 'Moradia', kind: 'expense', color: '#42695A', icon: 'House', isDefault: true },
   { id: 'cat-food', name: 'Alimentação', kind: 'expense', color: '#9A6A47', icon: 'Utensils', isDefault: true },
   { id: 'cat-transport', name: 'Transporte', kind: 'expense', color: '#607B91', icon: 'Car', isDefault: true },
@@ -59,15 +62,53 @@ const categories: Category[] = [
   { id: 'cat-income-other', name: 'Outros', kind: 'income', color: '#708272', icon: 'Ellipsis', isDefault: true },
 ]
 
+const categories: Category[] = defaultCategories.map((item) => ({ ...item }))
+
 function category(id: string | null) {
   return categories.find((item) => item.id === id) ?? null
 }
 
-function restoreCustomCategories() {
-  if (restoredCategories) return
-  restoredCategories = true
+function storageGet(key: string): string | null {
+  if (isLocalMode) return kvGet(scopedKey(key))
   try {
-    const raw = localStorage.getItem(CATEGORY_KEY)
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+function storageSet(key: string, value: string): void {
+  if (isLocalMode) {
+    kvSet(scopedKey(key), value)
+    return
+  }
+  try {
+    localStorage.setItem(key, value)
+  } catch {
+    // Storage unavailable: demo keeps working in memory.
+  }
+}
+
+function storageRemove(key: string): void {
+  if (isLocalMode) {
+    kvRemove(scopedKey(key))
+    return
+  }
+  try {
+    localStorage.removeItem(key)
+  } catch {
+    // ignore
+  }
+}
+
+function restoreCustomCategories() {
+  const scope = isLocalMode ? (getActiveLocalProfile()?.id ?? 'anon') : 'demo'
+  if (loadedCategoryScope === scope) return
+  loadedCategoryScope = scope
+  categories.length = 0
+  categories.push(...defaultCategories.map((item) => ({ ...item })))
+  try {
+    const raw = storageGet(CATEGORY_KEY)
     if (!raw) return
     const custom = JSON.parse(raw) as Category[]
     for (const item of custom) {
@@ -81,7 +122,7 @@ function restoreCustomCategories() {
 }
 
 function persistCustomCategories() {
-  localStorage.setItem(CATEGORY_KEY, JSON.stringify(categories.filter((item) => !item.isDefault)))
+  storageSet(CATEGORY_KEY, JSON.stringify(categories.filter((item) => !item.isDefault)))
 }
 
 function makeTransaction(
@@ -346,20 +387,25 @@ function createSeed(): DemoStore {
   }
 }
 
+function createEmptyStore(): DemoStore {
+  return { transactions: [], rules: [], plans: [], budgets: {}, goals: [], investments: [] }
+}
+
 function loadStore(): DemoStore {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
+    const raw = storageGet(STORAGE_KEY)
     if (raw) return JSON.parse(raw) as DemoStore
   } catch {
-    // A corrupted demo store should recover to a clean sample.
+    // A corrupted store should recover to a clean state.
   }
+  if (isLocalMode) return createEmptyStore()
   const seed = createSeed()
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(seed))
+  storageSet(STORAGE_KEY, JSON.stringify(seed))
   return seed
 }
 
 function saveStore(store: DemoStore) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(store))
+  storageSet(STORAGE_KEY, JSON.stringify(store))
 }
 
 function summarize(transactions: Transaction[]) {
@@ -557,7 +603,8 @@ function transactionWithPlan(item: Transaction, store: DemoStore): Transaction {
 export const demoApi = {
   async getBootstrap(): Promise<BootstrapData> {
     restoreCustomCategories()
-    return { user, categories }
+    const profile = isLocalMode ? (getActiveLocalProfile() ?? user) : user
+    return { user: profile, categories }
   },
 
   async getDashboard(month: string): Promise<DashboardData> {
@@ -604,6 +651,10 @@ export const demoApi = {
     current.month = monthOf(current.date)
     saveStore(store)
     return current
+  },
+
+  async findTransaction(id: string): Promise<Transaction | null> {
+    return loadStore().transactions.find((item) => item.id === id) ?? null
   },
 
   async deleteTransaction(id: string): Promise<void> {
@@ -674,6 +725,12 @@ export const demoApi = {
     const store = loadStore()
     const goal = store.goals.find((item) => item.id === id)
     if (goal) goal.status = 'archived'
+    saveStore(store)
+  },
+
+  async deleteGoal(id: string): Promise<void> {
+    const store = loadStore()
+    store.goals = store.goals.filter((item) => item.id !== id)
     saveStore(store)
   },
 
@@ -847,13 +904,13 @@ export const demoApi = {
   },
 
   async deleteAccount(): Promise<void> {
-    localStorage.removeItem(STORAGE_KEY)
-    localStorage.removeItem(CATEGORY_KEY)
+    storageRemove(STORAGE_KEY)
+    storageRemove(CATEGORY_KEY)
   },
 
   async resetDemo(): Promise<void> {
-    localStorage.removeItem(STORAGE_KEY)
-    localStorage.removeItem(CATEGORY_KEY)
+    storageRemove(STORAGE_KEY)
+    storageRemove(CATEGORY_KEY)
   },
 
   async createCategory(input: CategoryInput): Promise<Category> {
